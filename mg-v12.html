@@ -1,0 +1,354 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>AudioEyes MG V1.2 · 接力</title>
+<style>*{box-sizing:border-box}html,body{margin:0;background:#171c16;color:#f1e9d8;overflow:hidden;font:13px system-ui}#stage,canvas{width:100vw;height:100dvh;display:block}nav{position:fixed;left:50%;bottom:max(9px,env(safe-area-inset-bottom));transform:translateX(-50%);width:max-content;max-width:calc(100% - 16px);background:#1a211aee;border:1px solid #ffffff36;border-radius:9px;padding:5px 7px}nav>div,#scenes{display:flex;justify-content:center;flex-wrap:wrap;align-items:center;gap:3px}button,label{position:relative;cursor:pointer;border:0;background:transparent;color:inherit;border-radius:5px;font:inherit;padding:6px 8px}button:hover,label:hover{background:#ffffff27}button[aria-current=true]{background:#efe8d5;color:#181e18}#play{background:#ebd2a4;color:#191a15;font-weight:700}input{width:100%;height:100%;opacity:0;position:absolute;inset:0;cursor:pointer}small{padding:0 4px;color:#ded5c1}#localAudio{height:30px;width:150px}[hidden]{display:none!important}@media(max-width:630px){nav{width:calc(100% - 16px)}#scenes button{font-size:11px;padding:5px}} </style>
+<div id="stage"></div><nav><div id="scenes"></div><div><button id="play">播放示例音乐</button><button id="pause">暂停</button><button id="silent">静音预演</button><label>本地歌曲<input id="music" type="file" accept="audio/*,.mp3,.flac,.wav,.m4a,.aac"></label><label>导入拍点谱<input id="cues" type="file" accept=".json,application/json"></label><button id="export">保存示例谱</button><button id="hide">隐藏界面</button><audio controls id="localAudio" hidden></audio></div><div><small id="chap">01 纸面入场</small><small id="status">静音预演</small></div></nav>
+<script id="fragment" type="text/plain">
+precision highp float;
+varying vec2 UV;
+uniform vec4 A[7],B[7]; // kind / visibility / entry / accent; x / y / size / angle
+uniform vec3 bg,paper,accent,ink;
+uniform float clock,ratio;
+uniform sampler2D atlas;
+float edge(float d){float w=max(.001,fwidth(d));return 1.-smoothstep(-w,w,d);}
+float rect(vec2 p,vec2 s){vec2 d=abs(p)-s;return length(max(d,0.))+min(max(d.x,d.y),0.);}
+float stroke(float d,float w){return edge(abs(d)-w);}
+float gate(float p,float lo,float hi){return step(lo,p)*step(p,hi);}
+float tone(vec3 c){return dot(c,vec3(.24,.64,.12));}
+vec2 rot(vec2 p,float t){float s=sin(t),c=cos(t);return mat2(c,-s,s,c)*p;}
+float grain(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+float lettering(float row,vec2 q){
+  vec2 uv=q*.5+.5;
+  float clip=gate(uv.x,0.001,.999)*gate(uv.y,.002,.998);
+  return texture2D(atlas,vec2(clamp(uv.x,.003,.997),(row+clamp(uv.y,.01,.99))/6.)).a*clip;
+}
+vec3 motif(vec3 below,vec2 p,vec4 cmd,vec4 place){
+ float id=cmd.x, level=cmd.y, en=cmd.z, hit=cmd.w;
+ if(id<.5||level<.001)return below;
+ vec3 col=paper;
+ float s=place.z;
+ vec2 q=rot((p-place.xy)/s,place.w);
+ float a0=0.;
+ // 01 slanted paper; its visible boundary determines which glyph is knocked out.
+ if(id<1.5){
+  q.x+=(1.-en)*3.75;
+  float k=q.x-.47*q.y, d=max(max(k-1.06,-k-1.05),abs(q.y)-.82);
+  float sh=edge(d-.045);
+  below=mix(below,ink*.53,sh*level*.46);
+  a0=edge(d);
+  float hatch=pow(.5+.5*cos((q.y+.35*q.x)*118.),19.);
+  col=mix(paper,ink,hatch*.20*smoothstep(-.05,.44,q.y));
+  col=mix(col,accent,stroke(k-1.045,.015)*gate(q.y,-.82,.82));
+ // 02 hinged accordion, not cards flying separately.
+ }else if(id<2.5){
+  q.y-=(1.-en)*2.75;float xx=q.x+.21*q.y;
+  float j=floor((xx+1.29)*4.);
+  float u=fract((xx+1.29)*4.);
+  float h=.76-.10*abs(q.x)+.09*cos(j*.69+clock*.52);
+  a0=edge(max(abs(xx)-1.29,abs(q.y-.10*xx)-h));
+  float light=mix(.12,.82,step(.50,u))+.10*sin(j*.8+clock*.42);
+  col=mix(ink,paper,light*.78+hit*.14);
+  col=mix(col,paper,stroke(u-.49,.014)*.65);
+ // 03 the full-bleed ink front, continuously flowing.
+ }else if(id<3.5){
+  float y=p.y,x=p.x;
+  float front=2.32-en*4.94;
+  float d=x-front+.35*sin(1.9*y+clock*.76)+.24*sin(clock*.59-y*3.3)+y*.21;
+  a0=edge(-d);
+  float band=pow(.5+.5*cos((d+.18*sin(y*2.6+clock*.67))*54.),14.);
+  col=mix(ink,accent,smoothstep(-.3,3.09,d+.44*y)*.94);
+  col=mix(col,paper,band*.52*exp(-abs(d-.78)*.54));
+  col=mix(col,paper,stroke(d-.018,.016)*.89);
+ // 04 a near/far drafting plane, revealed longitudinally.
+ }else if(id<4.5){
+  q.y+=(1.-en)*1.45;
+  float deep=1.1-(q.y+.10)*.72;
+  float xr=q.x/max(.16,deep);
+  float rays=stroke(fract(xr*7.+.5)-.5,.030);
+  float hz=stroke(fract(6./max(.33,deep)+.5)-.5,.032);
+  float d=max(abs(q.x)-deep*1.20,max(q.y-.82,-q.y-.82));
+  a0=edge(d)*max(rays,hz)*mix(.48,1.,(1.-smoothstep(-.60,.60,q.y)));
+  col=mix(paper,accent,stroke(abs(xr)-.44,.018)*.73);
+ // 05 punched moving aperture; the hole keeps the previous layer visible.
+ }else if(id<5.5){
+  q.x-=(1.-en)*2.86;
+  float hole=length(vec2(q.x*.72,q.y*1.18))-(.43+.21*hit);
+  float shape=rect(q,vec2(1.22,.82));
+  a0=edge(shape)*(1.-edge(hole));
+  col=mix(paper,accent,stroke(hole-.035,.020)*.82);
+ // 06 offset stages with a measuring edge.
+ }else if(id<6.5){
+  q-=vec2((1.-en)*-3.0,-(1.-en)*.22);
+  float j=floor((q.y+.83)*4.);
+  float u=fract((q.y+.83)*4.);
+  float dx=q.x-(j-3.)*.135+sin(j*1.9+clock*.64)*.062*hit;
+  a0=edge(max(max(abs(dx)-1.03,abs(q.y)-.82),abs(u-.5)-.43));
+  col=mix(ink,paper,mod(j,2.)*.66+.19);
+  col=mix(col,accent,stroke(dx+.95,.016));
+ // 07 reversing headline uses current pixels underneath rather than a mock texture.
+ }else if(id<7.5){
+  q.y-=(1.-en)*2.25;
+  a0=lettering(0.,q/vec2(1.15,.47));
+  col=mix(paper,ink,smoothstep(.36,.64,tone(below)));
+ // 08 offset print, top and bottom portions slide apart in different directions.
+ }else if(id<8.5){
+  float split=.062+hit*.11;
+  q.x+=q.y>split?(1.-en)*2.4:(1.-en)*-2.7-.18*hit;
+  a0=lettering(1.,q/vec2(1.20,.42))*(1.-stroke(q.y-split,.024));
+  col=q.y>split?paper:accent;
+ // 09 compressed running banner enters on the baseline.
+ }else if(id<9.5){
+  q.x+=(1.-en)*3.75;
+  a0=edge(rect(q,vec2(1.53,.244)));
+  float g=lettering(2.,q/vec2(1.42,.20));
+  col=mix(ink,paper,g);
+ // 10 text-shaped window punched out of the same board.
+ }else if(id<10.5){
+  q.x-=(1.-en)*3.2;
+  a0=edge(rect(q,vec2(1.22,.47)))*(1.-lettering(3.,q/vec2(1.16,.40)));
+  col=paper;
+ // 11 folded type corner on a strongly cut trapezoid.
+ }else if(id<11.5){
+  q.y+=(1.-en)*2.0;
+  vec2 z=vec2(q.x+.36*q.y,q.y);
+  a0=edge(max(rect(z,vec2(1.13,.49)),z.x+z.y-.99));
+  col=mix(accent,ink,lettering(4.,q/vec2(1.01,.40)));
+ // 12 a single fast jump with overshoot, never full-canvas strobing.
+ }else if(id<12.5){
+  q.y+=(1.-en)*1.88-.14*sin(en*3.1416)*hit;
+  a0=lettering(5.,q/vec2(1.13,.53));
+  col=mix(paper,accent,hit*.54);
+ // 13 a hairline along a moving seam, draw-on not opacity.
+ }else if(id<13.5){
+  float y=.21*q.x+.11*sin(q.x*2.1+clock*.41);
+  a0=stroke(q.y-y,.010+hit*.006)*gate(q.x,-1.42,-1.42+en*2.84);
+  col=paper;
+ // 14 indexed ticks, uncovered from one end.
+ }else if(id<14.5){
+  float g=fract((q.x+.99)*9.), l=mix(.065,.16,step(.78,fract(floor((q.x+.99)*9.)/4.)));
+  a0=stroke(g-.5,.041)*edge(abs(q.y)-l)*gate(q.x,-.99,-.99+en*2.);
+  col=accent;
+ // 15 one small register stamp that enters from under the fold.
+ }else if(id<15.5){
+  q.x-=(1.-en)*2.1; q.y+=(1.-en)*.81;
+  a0=edge(rect(q,vec2(.46,.107)));
+  col=mix(accent,ink,stroke(q.y-.015,.009)*gate(q.x,-.33,.24));
+ // 16 an ink hole field; dot radii travel like a shadow, not a rain of particles.
+ }else if(id<16.5){
+  q.x-=(1.-en)*2.15;
+  vec2 r=fract(q*7.)-.5;
+  float v=.14+.16*(.5+.5*sin(floor(q.x*7.)*.6+floor(q.y*7.)*.41-clock*1.8));
+  a0=edge(length(r)-v)*edge(rect(q,vec2(.60,.32)));
+  col=mix(ink,accent,smoothstep(-.51,.59,q.x));
+ // 17 a swept triplet of fine diagonals has one coherent envelope.
+ }else if(id<17.5){
+  q.x+=(1.-en)*2.8;
+  float x=q.x+.33*q.y;
+  a0=max(stroke(x,.011),max(stroke(x-.12,.007),stroke(x+.088,.006)))*edge(abs(q.y)-1.18);
+  col=paper;
+ // 18 one directional wedge flares and then retreats along the same axis.
+ }else{
+  q.x+=(1.-en)*2.87;
+  float d=max(max(abs(q.y+.20*q.x)-(.38+.34*q.x),q.x-1.18),-1.04-q.x);
+  a0=edge(d);col=mix(ink,accent,smoothstep(-.72,.89,q.x));
+ }
+ return mix(below,col,clamp(a0*level,0.,1.));
+}
+void main(){
+ vec2 p=(UV-.5)*2.;p.x*=ratio;
+ vec3 c=bg;
+ for(int i=0;i<7;i++){c=motif(c,p,A[i],B[i]);}
+ c+=.022*(grain(gl_FragCoord.xy)-.5);
+ gl_FragColor=vec4(c,1.);
+}
+</script>
+<script type="module">
+import * as T from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+const $=x=>document.getElementById(x), qa=new URLSearchParams(location.search), clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x)), smooth=x=>{x=clamp(x);return x*x*(3-2*x)}, out=x=>1-(1-clamp(x))**3;
+const names=['','斜切纸面','折页','流动墨面','透视地网','开孔幕','错层阶梯','反白大字','错版切字','横向字带','正负字窗','折角字块','跳字','接缝线','刻度','压印','穿孔点阵','细线扫掠','楔片'];
+const seq=[
+ {name:'01 纸面入场',step:.69,p:['171c16','ece4cd','ea6943','4a5b44'],rows:[
+  [[1,-.24,.04,.92,.10]],[[7,.08,-.17,.85,0]],[[15,.65,-.50,.79,-.07],[13,-.34,.65,.98,.04]],[[14,-.61,-.65,.65,0]],[[16,.55,.42,.80,-.12]],[[0]],[[9,-.37,-.15,.83,-.12]]
+ ]},
+ {name:'02 字层交错',step:.59,p:['221d22','f2e8d0','ef8b67','514654'],rows:[
+  [[8,-.06,.26,.89,0]],[[5,.32,.07,.86,-.12]],[[10,-.24,-.19,.80,.07]],[[17,-.28,.03,.82,0]],[[0]],[[8,.08,.27,.94,.01],[14,-.62,-.48,.58,0]],[[9,.16,-.57,.85,-.065]]
+ ]},
+ {name:'03 纵深折页',step:.68,p:['161f27','e1e6d3','d39f76','30474a'],rows:[
+  [[4,.12,-.39,.98,-.03]],[[2,-.47,.27,.99,-.33]],[[11,.35,.10,.72,.20]],[[13,.22,-.53,1.0,.01]],[[16,.53,.47,.73,0]],[[0]],[[2,-.27,.24,1.02,-.26],[4,.22,-.41,.93,.12]]
+ ]},
+ {name:'04 墨面独演',step:.79,p:['1a2116','ecdcba','9cad67','293924'],rows:[
+  [[3,0,0,1,0]],[],[],[],[],[[0]],[[13,-.24,.11,1.00,-.12]]
+ ]},
+ {name:'05 强段接力',step:.53,p:['231d1a','eee1c9','ed6d4b','624337'],rows:[
+  [[6,-.35,-.04,.94,-.29]],[[12,.17,.04,.83,.09]],[[18,.59,-.44,.64,-.20]],[[17,-.45,.20,.84,.18],[14,.51,.43,.57,-.05]],[[15,-.42,-.52,.75,-.20]],[[0]],[[1,-.26,.14,.94,.12],[7,.15,-.21,.85,0],[18,.57,-.52,.63,-.14]]
+ ]},
+ {name:'06 减笔收尾',step:.78,p:['161c1c','e9e2ce','cbb58b','455a57'],rows:[
+  [[4,.20,-.34,.92,.06]],[[13,-.08,.06,1.07,.04]],[[14,.38,-.34,.66,.02]],[[0]],[[13,.05,-.08,1.09,.02]],[],[[0]]
+ ]}
+];
+const namedColors=h=>new T.Color('#'+h).convertLinearToSRGB();
+const colors=seq.map(x=>x.p.map(namedColors));
+let beats=[], chapters=[], duration=0;
+for(let i=0;i<seq.length;i++){
+ const s=seq[i];chapters.push(duration);
+ for(let j=0;j<s.rows.length;j++){beats.push({t:duration+j*s.step,section:i,energy:[.55,.66,.76,.62,.90,.62,.72][j],ops:s.rows[j]});}
+ duration+=s.rows.length*s.step;
+}
+function makeAtlas(){
+ const c=document.createElement('canvas');c.width=1440;c.height=6*350;const g=c.getContext('2d');
+ ['RELAY','OFFSET','CROSSING','OPEN','EDGE','NOW'].forEach((w,i)=>{
+  g.fillStyle='#fff';g.textAlign='center';g.font=(i===1?'italic 700 306px Georgia':i===3?'900 296px Georgia':'900 300px Arial');g.fillText(w,720,(5-i)*350+276,1396);
+ });
+ const tx=new T.CanvasTexture(c);tx.generateMipmaps=false;tx.minFilter=T.LinearFilter;return tx;
+}
+const stage=$('stage');let rr;
+try{rr=new T.WebGLRenderer({powerPreference:'high-performance',antialias:false});}catch(e){$('status').textContent='这个浏览器未开启 WebGL。请用 Safari 或 Chrome。';throw e}
+rr.setPixelRatio(Math.min(devicePixelRatio,1.45));stage.append(rr.domElement);
+const scene=new T.Scene(),cam=new T.Camera();
+const u={A:{value:Array.from({length:7},()=>new T.Vector4())},B:{value:Array.from({length:7},()=>new T.Vector4())},bg:{value:new T.Color()},paper:{value:new T.Color()},accent:{value:new T.Color()},ink:{value:new T.Color()},clock:{value:0},ratio:{value:1},atlas:{value:makeAtlas()}};
+const mat=new T.ShaderMaterial({uniforms:u,depthTest:false,depthWrite:false,
+ vertexShader:'varying vec2 UV;void main(){UV=uv;gl_Position=vec4(position.xy,0.,1.);}',
+ fragmentShader:document.querySelector('#fragment').textContent});
+scene.add(new T.Mesh(new T.PlaneGeometry(2,2),mat));
+let staticRendered=-1;
+function resize(){staticRendered=-1;rr.setSize(innerWidth,innerHeight,false);u.ratio.value=Math.max(.33,innerWidth/innerHeight/(16/9));}
+resize();addEventListener('resize',resize);
+function compile(events){
+ const out=[];let pool=[],s=0;
+ for(const beat of events){
+   if(beat.section!==s){ for(const o of pool)if(o.end===Infinity)o.end=beat.t; s=beat.section; }
+   for(const [id,x=0,y=0,sz=1,angle=0] of beat.ops){
+    if(id===0){for(const o of pool)if(o.end===Infinity)o.end=beat.t;continue}
+    if(id===3)for(const o of pool)if(o.end===Infinity)o.end=beat.t;
+    if(id!==3)for(const o of pool)if(o.id===3&&o.end===Infinity)o.end=beat.t;
+    if(pool.filter(o=>o.end===Infinity).length>=6){const o=pool.find(o=>o.end===Infinity);if(o)o.end=beat.t;}
+    const old=pool.find(o=>o.id===id&&o.end===Infinity);
+    if(old){old.end=beat.t;}
+    const item={id,x,y,sz,angle,at:beat.t,end:Infinity,energy:beat.energy};pool.push(item);out.push(item);
+   }
+ }
+ return out;
+}
+let built=compile(beats),holdMode='silent',custom=null,ext=[],mode='silent',audio=null,soundSource=null,ac=null,buffer=null,
+ epoch=performance.now(),zero=0,offset=0,hold=0,lastUserT=0,flags={};
+const activeFlags=qa.has('qa')||qa.has('at');
+function sceneAt(t,ev,built){
+ let current=0,t0=0,last=0;
+ for(const k of ev){if(k.t>t)break;if(k.section!==current){last=current;current=k.section;t0=k.t;}}
+ const pairs=[u.bg.value,u.paper.value,u.accent.value,u.ink.value], mix=smooth((t-t0)*3);
+ for(let i=0;i<4;i++)pairs[i].copy(colors[last][i]).lerp(colors[current][i],mix);
+ const all=built.filter(o=>o.at<=t&&t<o.end+.46);
+ let show=all.filter(o=>o.end===Infinity||o.end>t).slice(-6);
+ const incomingSolo=show.find(o=>o.id===3);
+ if(incomingSolo&&t-incomingSolo.at<.65){
+   show=[...all.filter(o=>o.end<=t&&o.id!==3).slice(-5),incomingSolo];
+ }else{
+   const tails=all.filter(o=>o.end<=t&&!show.some(v=>v.id===o.id)).slice(-(Math.max(0,6-show.length)));
+   show=[...tails.slice(0,Math.max(0,6-show.length)),...show];
+ }
+ if(incomingSolo&&t-incomingSolo.at>=.65)show=[incomingSolo];
+ show=show.slice(-6);
+ const ratio=u.ratio.value, portrait=ratio<.59;
+ show.forEach((o,i)=>{
+  const age=t-o.at, exit=smooth((o.end+.43-t)/.43),en=o.id===3?out(age/.71):out(age/(o.id>=13?.28:.49)), pulse=o.energy*Math.exp(-age/(o.id===3?1.7:.52));
+  const groupScale=o.id>=13?.84:1;
+  const scale=o.sz*(portrait?(o.id>=7&&o.id<=12?ratio*1.21:ratio*1.38):Math.max(.74,ratio*.95))*groupScale;
+  const x=portrait?o.x*ratio*.71:o.x*ratio, y=portrait?o.y*1.15:o.y;
+  u.A.value[i].set(o.id,exit,en,pulse);u.B.value[i].set(x,y,scale,o.angle+(1-en)*-.19);
+ });
+ for(let j=show.length;j<7;j++)u.A.value[j].set(0,0,0,0);
+ if(activeFlags){document.body.dataset.scene=current+1;document.body.dataset.part=show.map(x=>x.id).join(',');document.body.dataset.t=t.toFixed(3);document.body.dataset.progress=show.length?u.A.value[show.length-1].z.toFixed(3):'0';}
+ return current;
+}
+function fixture(){
+ const rate=24000,N=Math.floor(rate*duration),buf=ac.createBuffer(1,N,rate),a=buf.getChannelData(0);
+ const keys=[49,55,52,41,58,49];let seed=123456;
+ for(const b of beats){
+  const hz=keys[b.section], down=b.ops.some(i=>[1,2,3,5,6,11,18].includes(i[0])), quiet=b.section===3||b.section===5;
+  const start=Math.round(rate*b.t);
+  for(let k=0;k<Math.min(rate*1.13,N-start);k++){
+   const t=k/rate, th=2*Math.PI;
+   seed=(1664525*seed+1013904223)>>>0;const n=seed/4294967296-.5;
+   const kick=down?.39*Math.sin(th*(49*t+3.35*(1-Math.exp(-t*27))))*Math.exp(-t*12):.032*Math.sin(th*72*t)*Math.exp(-t*19);
+   const hat=n*Math.exp(-t*(quiet?48:68))*(quiet?.07:.19);
+   const swell=Math.min(1,t*38)*Math.exp(-t*(quiet?2.3:5.2));
+   const tint=(Math.sin(t*th*hz*(down?1:2))+Math.sin(t*th*hz*1.50)*.42+Math.sin(t*th*hz*2.007)*.14)*(quiet?.105:.11)*swell;
+   a[start+k]+=(kick+hat+tint)*(down?1:.78);
+  }
+ }
+ return buf;
+}
+function stopSound(){if(soundSource){try{soundSource.stop();}catch{}soundSource=null;}}
+function setStatus(s){$('status').textContent=s;}
+function startSilent(at=0){stopSound();if(audio)audio.pause();mode='silent';epoch=performance.now()-at*1000;setStatus('静音预演');}
+async function startMusic(at=0){
+  stopSound();if(audio)audio.pause();
+  const C=window.AudioContext||window.webkitAudioContext;if(!C)throw Error('不支持 Web Audio');
+  ac||=new C();await ac.resume();buffer||=fixture();
+  soundSource=ac.createBufferSource();soundSource.buffer=buffer;
+  const gain=ac.createGain();gain.gain.value=.73;soundSource.connect(gain);gain.connect(ac.destination);
+  offset=clamp(at,0,duration-.09);zero=ac.currentTime+.028;soundSource.start(zero,offset);mode='score';setStatus('示例音乐 · 拍点与乐段同步');
+}
+function getT(){
+ if(mode==='score')return Math.max(0,ac.currentTime-zero+offset);
+ if(mode==='external')return (performance.now()-epoch)/1000;
+ if(mode==='local')return audio?.currentTime||0;
+ if(mode==='hold')return hold;
+ return ((performance.now()-epoch)/1000)%duration;
+}
+$('play').onclick=async()=>{try{await startMusic();}catch{startSilent();setStatus('声音未能启动，正在静音预演');}};
+$('pause').onclick=()=>{if(mode==='hold'){startSilent(hold%duration);return;}hold=getT();holdMode=mode;stopSound();audio?.pause();mode='hold';setStatus('已暂停 · 可点段落跳看');};
+$('silent').onclick=()=>startSilent(0);
+$('hide').onclick=()=>document.querySelector('nav').hidden=true;
+rr.domElement.ondblclick=()=>document.querySelector('nav').hidden=false;
+addEventListener('keydown',e=>{if(e.key.toLowerCase()==='h'){const n=document.querySelector('nav');n.hidden=!n.hidden;}});
+seq.forEach(({name},i)=>{const b=document.createElement('button');b.textContent=name;b.className='sceneBtn';b.onclick=()=>mode==='score'?startMusic(chapters[i]):startSilent(chapters[i]);$('scenes').append(b);});
+function parse(items){
+ if(!Array.isArray(items)||items.length>3200||!items.length)throw Error('找不到有效的拍点列表');
+ return items.map((v,i)=>{
+  if(!Number.isFinite(v.t)||v.t<0||v.t>7200||i>0&&v.t<items[i-1].t||!Array.isArray(v.ops)||v.ops.length>6)throw Error('拍点时间或动效列表不正确');
+  const ops=v.ops.map(o=>{if(!Array.isArray(o)||!Number.isInteger(o[0])||o[0]<0||o[0]>18)throw Error('不认识的动效编号');return [o[0],clamp(+o[1]||0,-1.8,1.8),clamp(+o[2]||0,-1.6,1.6),clamp(+o[3]||1,.2,2.5),clamp(+o[4]||0,-3.14,3.14)];});
+  return {t:v.t,section:clamp(Math.trunc(+v.section||0),0,5),energy:clamp(+v.energy||.6),ops};
+ });
+}
+$('music').onchange=e=>{
+ const f=e.target.files[0];if(!f)return;
+ if(audio){audio.pause();URL.revokeObjectURL(audio.src);}
+ audio=$('localAudio');audio.hidden=false;audio.src=URL.createObjectURL(f);mode='local';stopSound();
+ setStatus(custom?'本地歌曲＋已导入的拍点谱':'本地歌曲已载入 · 请同时导入拍点谱');
+ if(custom)audio.play().catch(()=>{});
+};
+$('cues').onchange=async e=>{
+ try{const f=e.target.files[0];if(!f)return;if(f.size>1024*1024)throw Error('拍点谱大于 1 MB');const read=JSON.parse(await f.text());const events=parse(read.events??read);custom={events,tracks:compile(events)};
+ if(audio){mode='local';audio.play().catch(()=>{});}setStatus(audio?'正在按本地拍点谱播放':'拍点谱已载入 · 请选择对应的歌曲');
+ }catch(err){setStatus(err.message||'拍点谱读取失败');}
+};
+$('export').onclick=()=>{
+ const url=URL.createObjectURL(new Blob([JSON.stringify({events:beats},null,2)],{type:'application/json'}));const a=document.createElement('a');a.download='AudioEyes-RELAY-cues.json';a.href=url;a.click();setTimeout(()=>URL.revokeObjectURL(url),4000);
+};
+// Existing AudioEyes host owns beat/section decisions. Sending events here only directs visual staging.
+window.AudioEyesVisual={
+ reset(){stopSound();audio?.pause();mode='external';epoch=performance.now();ext=[];built=[];setStatus('外部导演 · 等待拍点');},
+ cue(c){if(mode!=='external')this.reset();const [event]=parse([{...c,t:(performance.now()-epoch)/1000}]);ext.push(event);if(ext.length>500){ext=ext.slice(-250);}built=compile(ext);setStatus('外部导演 · 实时视觉');},
+ catalog:names.slice(1), preview:startSilent
+};
+let fixed=qa.has('at')?clamp(Number(qa.get('at'))||0,0,duration-.02):null;
+if(qa.has('manual'))window.AudioEyesVisual.reset();
+if(qa.has('qa'))window.captureTime=t=>{fixed=t===null?null:clamp(t,0,duration-.02);};
+if(activeFlags){document.body.dataset.duration=duration.toFixed(3);document.body.dataset.library=names.length-1;}
+function frame(){
+ requestAnimationFrame(frame);
+ if(fixed!==null&&staticRendered===fixed)return;
+ staticRendered=fixed??-1;
+ let t=fixed??getT();
+ if(mode==='score'&&t>=duration){hold=duration-.04;mode='hold';setStatus('完整演绎结束');t=hold;}
+ const viewMode=mode==='hold'?holdMode:mode;
+ let ev=viewMode==='external'?ext:viewMode==='local'?custom?.events||[]:beats;
+ let track=viewMode==='external'?built:viewMode==='local'?custom?.tracks||[]:builtDefault;
+ u.clock.value=t;
+ const cur=sceneAt(t,ev,track);
+ if(cur!==flags.scene){flags.scene=cur;[...$('scenes').children].forEach((el,i)=>el.setAttribute('aria-current',i===cur?'true':'false'));$('chap').textContent=seq[cur].name;}
+ rr.render(scene,cam);
+}
+const builtDefault=compile(beats);
+requestAnimationFrame(frame);
+</script>
+</html>
