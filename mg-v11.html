@@ -1,0 +1,102 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>AudioEyes V1.1 · RELAY</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#171911;color:#eee8d9;overflow:hidden;font:13px system-ui}canvas{display:block;width:100vw;height:100dvh}nav{position:fixed;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;justify-content:center;align-items:center;width:max-content;max-width:98%;flex-wrap:wrap;padding:5px;background:#171910e0;border:1px solid #ecead846;border-radius:7px}button{border:0;background:none;color:inherit;cursor:pointer;padding:8px;font:inherit}button:first-child{background:#eee8d9;color:#171911;border-radius:4px}small{padding:0 7px}[hidden]{display:none!important}</style>
+<nav><button id="step">推进一拍</button><button id="auto">自动预演：开</button><button id="sound">拍点音：关</button><button id="hide">隐藏界面</button><small>测试拍点 · 未接正式音频导演</small></nav>
+<script type="module">
+import * as T from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+const $=id=>document.getElementById(id), qa=new URLSearchParams(location.search);
+const r=new T.WebGLRenderer({powerPreference:'high-performance'});r.setPixelRatio(Math.min(devicePixelRatio,1.65));document.body.prepend(r.domElement);
+const scene=new T.Scene(),cam=new T.Camera();
+function text(word){const c=document.createElement('canvas');c.width=1536;c.height=465;
+ const g=c.getContext('2d');g.fillStyle='#fff';g.textAlign='center';g.font='900 388px Arial,sans-serif';g.fillText(word,768,367,1480);
+ const tx=new T.CanvasTexture(c);tx.generateMipmaps=false;tx.minFilter=T.LinearFilter;return tx;}
+const type=[text('RELAY'),text('AFTER')];
+const u={t:{value:0},aspect:{value:1},v:{value:new T.Vector4()},retreat:{value:0},dir:{value:1},hit:{value:0},glyph:{value:type[0]}};
+const m=new T.ShaderMaterial({uniforms:u,depthTest:false,depthWrite:false,vertexShader:`varying vec2 q0;void main(){q0=uv;gl_Position=vec4(position.xy,0.,1.);}`,fragmentShader:`
+varying vec2 q0;uniform vec4 v;uniform float t,aspect,retreat,dir,hit;uniform sampler2D glyph;
+float a(float d){float e=max(.0013,fwidth(d));return 1.-smoothstep(-e,e,d);}
+float box(vec2 q,vec2 dim){vec2 d=abs(q)-dim;return length(max(d,0.))+min(max(d.x,d.y),0.);}
+float rng(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.545);}
+float gate(float x,float lo,float hi){return step(lo,x)*step(x,hi);}
+void main(){
+ vec2 p=(q0-.5)*2.;float span=max(.57,aspect);p.x*=span;
+ vec3 ink=vec3(.075,.086,.066),iv=vec3(.887,.858,.775),olive=vec3(.30,.37,.255),hot=vec3(.89,.361,.171);
+ vec3 col=ink+vec3(.019,.024,.014)*(1.-smoothstep(.02,1.45,length(p)));
+ float x=p.x*dir+((1.-v.x)*(3.*span+.70)-span*.08);
+ float seam=x-.46*p.y;
+ float md=max(max(seam-span*.29,-seam-span*.87),abs(p.y+.022*sin(3.4*p.x))-.77);
+ float plate=a(md)*smoothstep(.01,.055,v.x);
+ float outer=a(max(max(seam-span*.42,-seam-span*.77),abs(p.y+.11)-.76))*smoothstep(.01,.055,v.x);
+ col=mix(col,olive*.75,outer);
+ col=mix(col,iv,plate);
+ float dash=pow(.5+.5*cos((p.y+.37*p.x)*115.),16.);
+ col=mix(col,ink,plate*dash*.30*smoothstep(.03,.55,p.y));
+ col=mix(col,hot,a(abs(seam-span*.29)-.008)*gate(p.y,-.76,.76)*smoothstep(.01,.055,v.x));
+ vec2 pos=vec2(span*.035,(1.-v.y)*1.43-.078);
+ float wordH=aspect<.7?.29:.45;
+ vec2 q=(p-pos)/vec2(span*1.018,wordH);
+ float g=texture2D(glyph,q*.5+.5).a*gate(q.x,-1.,1.)*gate(q.y,-1.,1.)*smoothstep(.015,.06,v.y);
+ col=mix(col,mix(iv,ink,plate),g);
+ vec2 stamp=vec2(p.x-span*(.51+(1.-v.z)*1.02),p.y+.53-.18*hit);
+ stamp.x+=stamp.y*.37;
+ float st=a(box(stamp,vec2(span*.21,.108)))*smoothstep(.01,.04,v.z);
+ col=mix(col,hot,st);
+ float tick=pow(.5+.5*cos((stamp.x+.16)*73.),12.)*a(abs(stamp.y)-.043);
+ col=mix(col,ink,tick*st*.75);
+ float X=(q0.x*2.-1.)*dir,Y=q0.y*2.-1.;
+ float bend=sin(Y*2.6+t*.77)*(.21+hit*.14)+Y*.28;
+ float d=X-(1.57-v.w*3.20)-bend;
+ float field=a(-d)*retreat;
+ float fold=pow(.5+.5*cos((d+.23*sin(Y*3.6+t))*64.),18.);
+ vec3 inkfield=mix(vec3(.105,.155,.106),vec3(.56,.65,.30),smoothstep(-.35,2.89,d+.28*Y)*.86);
+ col=mix(col,mix(inkfield,iv,fold*.53*exp(-abs(d-.37)*.82)),field);
+ col=mix(col,hot,a(abs(d)-.009)*retreat);
+ col+=.041*(rng(gl_FragCoord.xy)-.5);gl_FragColor=vec4(col,1.);
+}`});
+scene.add(new T.Mesh(new T.PlaneGeometry(2,2),m));
+function resize(){r.setSize(innerWidth,innerHeight,false);u.aspect.value=(innerWidth/innerHeight)/(16/9);}resize();addEventListener('resize',resize);
+const score=[['plate',0],['type',0],['mark'],['solo',0],['bend'],['release'],['plate',1],['type',1],['mark'],['solo',1],['bend'],['release']];
+const slots=Array.from({length:4},()=>({a:0,b:0,t:0,s:1}));
+const clamp=x=>Math.min(1,Math.max(0,x));
+function val(z,n){return z.a+(z.b-z.a)*(1-Math.pow(1-clamp((n-z.t)/z.s),3));}
+function set(i,target,d,n){const a=slots[i];a.a=val(a,n);a.b=target;a.t=n;a.s=d;}
+let start=performance.now(),next=start,note=0,enabled=true,external=false,label='idle',impact=0,last=-1e9,aa=null,hear=false,twist=0;
+function click(g){
+ if(!hear||!aa)return;const t=aa.currentTime, o=aa.createOscillator(),v=aa.createGain();o.frequency.value=g==='mark'?470:115;o.frequency.exponentialRampToValueAtTime(g==='mark'?180:52,t+.11);v.gain.setValueAtTime(.13,t);v.gain.exponentialRampToValueAtTime(.001,t+.16);o.connect(v);v.connect(aa.destination);o.start(t);o.stop(t+.17);
+}
+function cue(c,n=performance.now()){
+ const k=c?.type;if(!['plate','type','mark','solo','bend','release'].includes(k))return false;
+ const s=clamp(Number(c.strength??.75)), d=.89+(1-s)*.36;
+ last=n;impact=s;label=k;
+ if(k==='plate'){u.dir.value=c.variant===1?-1:1;set(0,1,395*d,n);set(2,0,160,n);set(3,0,360,n);}
+ if(k==='type'){u.glyph.value=type[c.variant===1?1:0];set(1,1,410*d,n);}
+ if(k==='mark'){set(2,1,290*d,n);}
+ if(k==='solo'){u.dir.value=c.variant===1?-1:1;set(3,1,670*d,n);}
+ if(k==='bend'){twist+=.61;}
+ if(k==='release'){set(0,0,510,n);set(1,0,580,n);set(2,0,240,n);set(3,0,660,n);}
+ click(k);return true;
+}
+function autoLabel(){$('auto').textContent=external?'外部拍点':'自动预演：'+(enabled?'开':'关');}
+function step(n){const i=note++%score.length;cue({type:score[i][0],variant:score[i][1],strength:i%6===3?.94:.71},n);next=n+(i%6===3?660:i%6===5?790:605);}
+window.AudioEyesVisual={cue(c){const valid=cue(c);if(valid){external=true;enabled=false;autoLabel();}return valid;},
+ reset(){slots.forEach(x=>{x.a=x.b=0;x.t=0;});note=0;label='idle';},
+ preview(){enabled=true;external=false;next=performance.now();autoLabel();}};
+$('step').onclick=()=>{external=enabled=false;step(performance.now());autoLabel();};
+$('auto').onclick=()=>{external=false;enabled=!enabled;next=performance.now()+100;autoLabel();};
+$('sound').onclick=async()=>{try{const A=window.AudioContext||window.webkitAudioContext;aa||=new A();await aa.resume();hear=!hear;$('sound').textContent='拍点音：'+(hear?'开':'关');}catch{}};
+$('hide').onclick=()=>document.querySelector('nav').hidden=true;r.domElement.ondblclick=()=>document.querySelector('nav').hidden=false;
+addEventListener('keydown',e=>{if(e.code==='Space'&&e.target.tagName!=='BUTTON'){e.preventDefault();$('step').click();}if(e.key.toLowerCase()==='h'){const x=document.querySelector('nav');x.hidden=!x.hidden;}});
+const at=qa.has('at')?start+Math.min(7,Math.max(0,Number(qa.get('at'))||0))*1000:null;
+if(at!==null){enabled=false;while(next<=at)step(next);}
+if(qa.has('manual')){enabled=false;}
+autoLabel();
+function render(now){
+ requestAnimationFrame(render);
+ if(at!==null)now=at;else if(enabled&&!external&&now>=next)step(now);
+ const v=slots.map(z=>val(z,now));const solo=slots[3].b===1;
+ u.v.value.set(v[0],v[1],v[2],solo?v[3]:1);u.retreat.value=solo?smooth(v[3]*4):v[3];u.hit.value=impact*Math.exp(-Math.max(0,now-last)/310);u.t.value=(now-start)*.001+twist;
+ r.render(scene,cam);
+ if(qa.has('qa')||at!==null){document.body.dataset.cue=label;document.body.dataset.mode=v[3]>.94?'solo':'ensemble';document.body.dataset.count=v[3]>.94?'1':v.slice(0,3).filter(x=>x>.07).length;document.body.dataset.phase=v.map(x=>x.toFixed(3)).join(',');}
+}
+function smooth(x){const t=clamp(x);return t*t*(3-2*t);}
+requestAnimationFrame(render);
+</script></html>
